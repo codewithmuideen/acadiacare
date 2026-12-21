@@ -59,7 +59,7 @@ export function indexPage() {
   registry = { text: [], images: [], videos: [], sections: [] }
   document.querySelectorAll('[data-s]').forEach((scopeEl) => {
     const scope = scopeEl.dataset.s
-    registry.sections.push({ key: `${scope}:hidden`, scope, el: scopeEl })
+    registry.sections.push({ key: `${scope}:hidden`, styleKey: `${scope}:style`, scope, el: scopeEl, origStyle: scopeEl.getAttribute('style') })
     const own = (el) => el.closest('[data-s]') === scopeEl && !el.closest(EXCLUDE)
     const matches = [...scopeEl.querySelectorAll(TEXT_SEL)].filter(own)
     const outer = matches.filter((el) => !matches.some((other) => other !== el && other.contains(el)))
@@ -141,7 +141,69 @@ function applyBlocks(blocks = {}) {
   }
   for (const s of reg.sections) {
     if (blocks[s.key]?.hidden) s.el.setAttribute('data-cms-hidden', '')
+    applySectionStyle(s, blocks[s.styleKey])
   }
+}
+
+/* ------------------------------- design ------------------------------- */
+/** Only plain hex colours are accepted, so saved values can never inject CSS. */
+export const isColor = (v) => typeof v === 'string' && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(v.trim())
+
+/** Per-section colours: background, text, accent (buttons, links, icons inside the section). */
+export function applySectionStyle(s, st) {
+  const el = s.el
+  if (s.origStyle) el.setAttribute('style', s.origStyle); else el.removeAttribute('style')
+  el.removeAttribute('data-cms-styled')
+  if (!st) return
+  let any = false
+  if (isColor(st.bg)) { el.style.background = st.bg; el.style.setProperty('--surface', st.bg); any = true }
+  if (isColor(st.color)) { el.style.setProperty('--sec-text', st.color); el.style.setProperty('--text', st.color); el.style.setProperty('--text-2', st.color); any = true }
+  if (isColor(st.accent)) {
+    el.style.setProperty('--pink', st.accent)
+    el.style.setProperty('--pink-deep', `color-mix(in srgb, ${st.accent} 80%, #000)`)
+    el.style.setProperty('--pink-light', `color-mix(in srgb, ${st.accent} 70%, #fff)`)
+    el.style.setProperty('--pink-soft', `color-mix(in srgb, ${st.accent} 12%, #fff)`)
+    el.style.setProperty('--pink-pale', `color-mix(in srgb, ${st.accent} 7%, #fff)`)
+    any = true
+  }
+  if (any) el.setAttribute('data-cms-styled', isColor(st.color) ? 'text' : '')
+}
+
+/**
+ * Site-wide theme (Editor → Design, or Dashboard → Design). Stored in global.theme.
+ *   primary, secondary, heading, text, bg, surface, navBg, navText, btnBg, btnText, footerBg, footerText
+ */
+export const THEME_DEFAULTS = {
+  primary: '#df3fb6', secondary: '#f06fce', heading: '#1a1020', text: '#5a4060', bg: '#ffffff', surface: '#f8f0f7',
+  navBg: '#ffffff', navText: '#5a4060', btnBg: '#df3fb6', btnText: '#ffffff', footerBg: '#fce8f7', footerText: '#4a3a52',
+}
+export function themeCss(theme = {}) {
+  const t = {}
+  for (const [k, v] of Object.entries(theme || {})) if (isColor(v) && v.toLowerCase() !== THEME_DEFAULTS[k]) t[k] = v.trim()
+  const root = []
+  const rules = []
+  if (t.primary) root.push(`--pink:${t.primary}`, `--pink-deep:color-mix(in srgb,${t.primary} 80%,#000)`, `--pink-pale:color-mix(in srgb,${t.primary} 7%,#fff)`, `--pink-soft:color-mix(in srgb,${t.primary} 12%,#fff)`, `--border:color-mix(in srgb,${t.primary} 12%,#fff)`, `--border-2:color-mix(in srgb,${t.primary} 20%,#fff)`)
+  if (t.secondary) root.push(`--pink-light:${t.secondary}`)
+  else if (t.primary) root.push(`--pink-light:color-mix(in srgb,${t.primary} 70%,#fff)`)
+  if (t.heading) root.push(`--text:${t.heading}`)
+  if (t.text) root.push(`--text-2:${t.text}`, `--text-3:color-mix(in srgb,${t.text} 75%,#fff)`)
+  if (t.surface) root.push(`--surface:${t.surface}`)
+  if (t.bg) rules.push(`body{background:${t.bg}}`)
+  if (t.navBg) rules.push(`#mainNav,.mob-nav{background:${t.navBg}}`)
+  if (t.navText) rules.push(`.nav-links a:not(.reviews-link),.mob-nav #mobLinks a{color:${t.navText}}`, `.burger span{background:${t.navText}}`)
+  if (t.btnBg) rules.push(`.btn-pink{background:${t.btnBg}}`, `.btn-pink:hover{background:color-mix(in srgb,${t.btnBg} 82%,#000)}`, `.btn-outline{color:${t.btnBg};border-color:${t.btnBg}}`, `.btn-outline:hover{background:${t.btnBg}}`)
+  if (t.btnText) rules.push(`.btn-pink,.btn-outline:hover{color:${t.btnText}}`)
+  if (t.footerBg) rules.push(`footer{background:${t.footerBg};border-top-color:color-mix(in srgb,${t.footerBg} 85%,#000)}`)
+  if (t.footerText) rules.push(`footer .fb p,footer .fc ul a,footer .fi a,footer .fi p,footer .fcqc p,footer .fbot p,footer .fbot-links a{color:${t.footerText}}`)
+  return `${root.length ? `:root{${root.join(';')}}` : ''}${rules.join('')}`
+}
+export function applyTheme(theme = state.global.theme) {
+  let tag = document.getElementById('cms-theme')
+  const css = themeCss(theme)
+  if (!css) { tag?.remove(); return }
+  if (!tag) { tag = document.createElement('style'); tag.id = 'cms-theme'; document.head.appendChild(tag) }
+  tag.textContent = css
+  if (isColor(theme?.primary)) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.primary)
 }
 
 export function applySettings() {
@@ -201,6 +263,7 @@ export function renderNav() {
 
 export function applyAll() {
   applyBlocks({ ...(state.global.blocks || {}), ...(state.page.blocks || {}) })
+  applyTheme()
   applySettings()
   renderNav()
   document.documentElement.classList.remove('cms-pending')
@@ -242,7 +305,7 @@ export function resetToDefaults() {
   const reg = indexPage()
   reg.text.forEach((i) => { i.el.innerHTML = i.orig; if (i.link && i.origHref) i.link.setAttribute('href', i.origHref) })
   reg.images.forEach((i) => { i.el.src = i.orig; if (i.origSrcset) i.el.setAttribute('srcset', i.origSrcset); i.el.alt = i.origAlt })
-  reg.sections.forEach((s) => s.el.removeAttribute('data-cms-hidden'))
+  reg.sections.forEach((s) => { s.el.removeAttribute('data-cms-hidden'); applySectionStyle(s, null) })
 }
 
 export function updateCache(rowKey, data) {

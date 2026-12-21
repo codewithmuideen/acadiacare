@@ -60,7 +60,29 @@ create table if not exists public.applications (
   files jsonb not null default '[]'::jsonb,
   status text not null default 'new', notes text
 );
+-- v2.1: every answer from the full application form (health, declarations, employers, references...)
+alter table public.applications add column if not exists details jsonb not null default '{}'::jsonb;
 create index if not exists applications_created_idx on public.applications (created_at desc);
+
+-- ---------- Reviews shown on the website (managed in Dashboard → Reviews) ----------
+create table if not exists public.reviews (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  author text not null,                       -- as published, e.g. "Jane D."
+  relation text,                              -- e.g. "Daughter of service user"
+  location text,                              -- e.g. "Stafford"
+  title text,
+  body text not null,
+  score numeric(3,1) check (score is null or (score >= 0 and score <= 10)),  -- homecare.co.uk score out of 10
+  stars smallint not null default 5 check (stars between 1 and 5),
+  review_date date,
+  source text not null default 'homecare.co.uk',
+  source_url text,
+  published boolean not null default true,
+  featured boolean not null default false,    -- featured reviews show first
+  sort int not null default 0
+);
+create index if not exists reviews_order_idx on public.reviews (featured desc, sort, review_date desc nulls last);
 create index if not exists enquiries_created_idx on public.enquiries (created_at desc);
 
 -- ---------- Row Level Security ----------
@@ -69,6 +91,7 @@ alter table public.site_content enable row level security;
 alter table public.pages enable row level security;
 alter table public.enquiries enable row level security;
 alter table public.applications enable row level security;
+alter table public.reviews enable row level security;
 
 drop policy if exists "admins read" on public.admins;
 create policy "admins read" on public.admins for select to authenticated using (public.is_admin());
@@ -90,8 +113,13 @@ create policy "enquiries admin" on public.enquiries for all to authenticated usi
 drop policy if exists "applications admin" on public.applications;
 create policy "applications admin" on public.applications for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
-grant select on public.site_content, public.pages to anon;
-grant select, insert, update, delete on public.site_content, public.pages, public.enquiries, public.applications, public.admins to authenticated;
+drop policy if exists "reviews public read" on public.reviews;
+create policy "reviews public read" on public.reviews for select to anon, authenticated using (published or public.is_admin());
+drop policy if exists "reviews admin write" on public.reviews;
+create policy "reviews admin write" on public.reviews for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+grant select on public.site_content, public.pages, public.reviews to anon;
+grant select, insert, update, delete on public.site_content, public.pages, public.enquiries, public.applications, public.admins, public.reviews to authenticated;
 
 -- ---------- Storage ----------
 -- media: public images/videos used on the website (admins upload)

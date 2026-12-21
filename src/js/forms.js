@@ -1,6 +1,7 @@
 /** Shared form helpers + the general contact/enquiry form. */
 import { escapeHtml } from './sanitize.js'
 import { settings } from './cms.js'
+import { API_BASE } from './config.js'
 
 const ICON_OK = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>'
 const ICON_ERR = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>'
@@ -49,6 +50,7 @@ export function setBusy(btn, busy, label) {
 }
 
 export async function postJson(url, body) {
+  if (url.startsWith('/api/')) url = API_BASE + url
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   let data = {}
   try { data = await res.json() } catch { /* non-JSON error page */ }

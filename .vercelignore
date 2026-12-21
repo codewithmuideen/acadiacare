@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-cpanel
+acadiacare-cpanel.zip
+video-masters
+public/assets/images/new_file
+.env
+.env.*

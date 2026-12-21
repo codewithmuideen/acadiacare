@@ -6,6 +6,7 @@ import { hasStoredSession } from './supabase.js'
 import { CMS_ENABLED } from './config.js'
 import { sanitize, escapeHtml } from './sanitize.js'
 import { initConsent } from './consent.js'
+import { initReviews } from './reviews.js'
 
 /* ---------- navigation ---------- */
 function initNav() {
@@ -165,6 +166,7 @@ async function boot() {
   initApplication()
   const cmsReady = initCms() // applies cached content synchronously, refreshes in the background
   const customReady = initCustomPage()
+  initReviews()
   initMotion()
   // Signed-in admins get the inline editor (loaded only for them).
   if (CMS_ENABLED && hasStoredSession()) {

@@ -11,3 +11,5 @@ dist
 
 # raw video masters (compressed copies live in public/assets/videos)
 video-masters/
+dist-cpanel
+acadiacare-cpanel.zip
