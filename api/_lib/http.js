@@ -9,14 +9,28 @@ export function json(res, status, body) {
 
 /** POST-only, same-origin, size-limited JSON body. Returns body or null (response already sent). */
 export async function readJson(req, res, limit = 6_000_000) {
+  // CORS: the cPanel-hosted site (acadiacare.co.uk) posts here from another origin.
+  const allowed = (process.env.ALLOWED_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean)
+  const origin = req.headers.origin
+  const originOk = !origin || !allowed.length || allowed.includes(origin)
+  if (origin && originOk) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Access-Control-Max-Age', '86400')
+  }
+  if (req.method === 'OPTIONS') {
+    res.statusCode = originOk ? 204 : 403
+    res.end()
+    return null
+  }
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST')
+    res.setHeader('Allow', 'POST, OPTIONS')
     json(res, 405, { ok: false, error: 'Method not allowed.' })
     return null
   }
-  const allowed = (process.env.ALLOWED_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean)
-  const origin = req.headers.origin
-  if (allowed.length && origin && !allowed.includes(origin)) {
+  if (!originOk) {
     json(res, 403, { ok: false, error: 'Origin not allowed.' })
     return null
   }

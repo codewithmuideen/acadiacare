@@ -1,6 +1,8 @@
 /** Public configuration. Only browser-safe values belong here (VITE_ prefixed). */
 export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 export const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+/** Where /api/* lives. Empty = same site (Vercel). The cPanel build points it at the Vercel deployment. */
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 export const CMS_ENABLED = /^https?:\/\//.test(SUPABASE_URL) && !!SUPABASE_KEY
 
 export const CACHE_KEY = 'acadia-cms-v1'
@@ -14,7 +16,9 @@ export const DEFAULT_SETTINGS = {
   email: 'care@acadiacare.co.uk',
   address: 'Whittle Rise, Staffordshire Technology Park, Stafford, ST18 0ES',
   reviewScore: '8.5',
-  reviews: 'https://portal.homecare.co.uk/index.cfm/id/65432250790',
+  reviews: 'https://www.homecare.co.uk/homecare/agency.cfm/id/65432250790',
+  reviewWrite: 'https://portal.homecare.co.uk/index.cfm/id/65432250790',
+  reviewWidget: '',
   facebook: 'https://www.facebook.com/p/Acadia-Support-100063914539945/',
   instagram: 'https://www.instagram.com/acadiasupportservices',
   linkedin: '',
@@ -26,7 +30,7 @@ export const DEFAULT_NAV = [
   { label: 'Services', href: '/services' },
   { label: 'Careers', href: '/careers' },
   { label: 'Contact', href: '/contact' },
-  { label: 'Reviews', href: 'https://portal.homecare.co.uk/index.cfm/id/65432250790', newTab: true, highlight: true },
+  { label: 'Reviews', href: '/#reviews' , highlight: true },
 ]
 
 export const DEFAULT_CTA = { label: 'Apply Now', href: '/careers#apply', show: true }

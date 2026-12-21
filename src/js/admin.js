@@ -1,7 +1,9 @@
 import { getClient, isAdmin } from './supabase.js'
 import { CMS_ENABLED, APPLICATION_BUCKET, SITE_PAGES } from './config.js'
 import { escapeHtml, sanitize } from './sanitize.js'
-import { el, toast, modal, confirmBox, navEditor, settingsForm, loadRow, saveRow, listMedia, uploadMedia, I } from './admin-ui.js'
+import { el, toast, modal, confirmBox, navEditor, settingsForm, themeForm, loadRow, saveRow, listMedia, uploadMedia, I } from './admin-ui.js'
+import { THEME_DEFAULTS } from './cms.js'
+import { SECTIONS as APP_SECTIONS, GDPR_TEXT } from '../../api/_lib/application-schema.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const show = (id) => ['authView', 'appView', 'loadingView'].forEach((v) => { $('#' + v).hidden = v !== id })
@@ -83,7 +85,7 @@ $('#logoutBtn').addEventListener('click', async () => { await sb.auth.signOut();
 
 /* ---------------- tabs ---------------- */
 $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) openTab(b.dataset.tab) })
-const TABS = { overview, pages, applications: () => inbox('applications'), enquiries: () => inbox('enquiries'), menu, settings, custom, media, account }
+const TABS = { overview, pages, applications: () => inbox('applications'), enquiries: () => inbox('enquiries'), reviews, design, menu, settings, custom, media, account }
 function openTab(name) {
   if (!TABS[name]) name = 'overview'
   document.querySelectorAll('#tabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name))
@@ -180,7 +182,7 @@ async function openRecord(table, id) {
   const body = el(`<div class="ad-record">
     <div class="ad-row" style="justify-content:space-between;margin-bottom:14px"><span class="ae-muted">Received ${fmtDate(r.created_at)}</span>
       <label class="ae-field" style="margin:0;min-width:180px"><span>Status</span><select data-status>${STATUSES[table].map((s) => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
-    <dl class="ad-dl">${fields.map(([label, k]) => { const v = typeof k === 'function' ? k(r) : r[k]; return v ? `<dt>${label}</dt><dd>${escapeHtml(String(v)).replace(/\n/g, '<br>')}</dd>` : '' }).join('')}</dl>
+    ${isApp && r.details && Object.keys(r.details).length ? appDetails(r) : `<dl class="ad-dl">${fields.map(([label, k]) => { const v = typeof k === 'function' ? k(r) : r[k]; return v ? `<dt>${label}</dt><dd>${escapeHtml(String(v)).replace(/\n/g, '<br>')}</dd>` : '' }).join('')}</dl>`}
     ${isApp ? `<h4 class="ae-sub">Documents</h4><div class="ad-files">${files.length ? files.map((f, i) => `<button class="ae-btn" data-file="${i}">${I.upload} ${escapeHtml(f.kind === 'cv' ? 'CV: ' : '')}${escapeHtml(f.name)}</button>`).join('') : '<p class="ae-muted">No files stored (they were attached to the email).</p>'}</div>` : ''}
     <label class="ae-field" style="margin-top:16px"><span>Internal notes (only admins see these)</span><textarea data-notes rows="3">${escapeHtml(r.notes || '')}</textarea></label>
     <div class="ad-row"><a class="ae-btn" href="mailto:${escapeHtml(r.email)}">Reply by email</a>${r.phone ? `<a class="ae-btn" href="tel:${escapeHtml(r.phone)}">Call</a>` : ''}</div>
@@ -208,15 +210,113 @@ async function openRecord(table, id) {
   ] })
 }
 
+/** Full application (every answer), grouped like the PDF. Yes answers to health/declaration questions are highlighted. */
+function appDetails(r) {
+  const d = r.details || {}
+  const flag = new Set(['unspent_convictions', 'spent_convictions', 'pending_prosecutions', 'long_absence', 'ssp_now', ...APP_SECTIONS.find((x) => x.id === 'health').fields.map(([k]) => k)])
+  const out = APP_SECTIONS.filter((sec) => sec.id !== 'consent').map((sec) => {
+    if (d.no_employment === 'Yes' && sec.id.startsWith('emp')) return ''
+    const rows = sec.fields.map(([k, label]) => {
+      const v = d[k]
+      if (!v) return ''
+      return `<dt>${escapeHtml(label)}</dt><dd${flag.has(k) && v === 'Yes' ? ' class="ad-flag"' : ''}>${escapeHtml(String(v)).replace(/\n/g, '<br>')}</dd>`
+    }).join('')
+    return rows ? `<h4 class="ae-sub">${escapeHtml(sec.heading)}</h4><dl class="ad-dl ad-dl-q">${rows}</dl>` : ''
+  }).join('')
+  return `${out}${d.no_employment === 'Yes' ? '<p class="ae-muted">No previous employment history.</p>' : ''}<h4 class="ae-sub">GDPR consent</h4><dl class="ad-dl"><dt>Consent</dt><dd>Ticked${d.consent_at ? ` on ${fmtDate(d.consent_at)}` : ''}</dd><dt>Signed</dt><dd>${escapeHtml(d.signature || '')}</dd><dt>Wording</dt><dd class="ae-muted">${escapeHtml(GDPR_TEXT)}</dd></dl>`
+}
+
 function exportCsv(table, rows) {
   if (!rows.length) return toast('Nothing to export.', 'err')
-  const keys = Object.keys(rows[0]).filter((k) => k !== 'files')
+  // Applications: flatten every answer in `details` into its own column.
+  const flat = rows.map((r) => { const { details, files, ...rest } = r; return { ...rest, ...(details && typeof details === 'object' ? details : {}) } })
+  const keys = [...new Set(flat.flatMap((r) => Object.keys(r)))]
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-  const csv = [keys.join(','), ...rows.map((r) => keys.map((k) => esc(typeof r[k] === 'object' ? JSON.stringify(r[k]) : r[k])).join(','))].join('\n')
+  const csv = [keys.join(','), ...flat.map((r) => keys.map((k) => esc(r[k] && typeof r[k] === 'object' ? JSON.stringify(r[k]) : r[k])).join(','))].join('\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
   a.download = `acadia-${table}-${new Date().toISOString().slice(0, 10)}.csv`
   a.click()
+}
+
+/* ---------------- reviews ---------------- */
+async function reviews(panel) {
+  const { data, error } = await sb.from('reviews').select('*').order('featured', { ascending: false }).order('sort').order('review_date', { ascending: false, nullsFirst: false })
+  if (error) {
+    if (/reviews/.test(error.message)) throw new Error('The reviews table does not exist yet. In Supabase → SQL Editor, run supabase/migration-2026-12-reviews-application.sql (once).')
+    throw error
+  }
+  const g = await loadRow(sb, 'global')
+  panel.innerHTML = `${head('Reviews', 'Reviews shown on the home page. Copy each new review from homecare.co.uk here: it appears on the website straight away.', '<button class="ae-btn ae-btn-primary" data-new>Add review</button>')}
+    <div class="ad-card ad-flush"><table class="ad-table"><thead><tr><th>Reviewer</th><th>Review</th><th>Score</th><th>Date</th><th>Status</th></tr></thead><tbody>
+    ${(data || []).map((r) => `<tr data-id="${r.id}"><td><b>${escapeHtml(r.author)}</b><br><span class="ae-muted">${escapeHtml([r.relation, r.location].filter(Boolean).join(', '))}</span></td>
+      <td>${r.title ? `<b>${escapeHtml(r.title)}</b><br>` : ''}<span class="ae-muted">${escapeHtml(String(r.body).slice(0, 120))}${String(r.body).length > 120 ? '…' : ''}</span></td>
+      <td>${r.score != null ? `${escapeHtml(String(r.score))}/10` : ''} ${'★'.repeat(r.stars || 5)}</td><td>${r.review_date ? escapeHtml(new Date(r.review_date).toLocaleDateString('en-GB')) : ''}</td>
+      <td><span class="ad-pill ${r.published ? 's-hired' : 's-new'}">${r.published ? 'Live' : 'Hidden'}</span>${r.featured ? ' <span class="ad-pill s-interview">Featured</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="ae-muted" style="padding:30px;text-align:center">No reviews yet. Click <b>Add review</b> and paste your first homecare.co.uk review.</td></tr>'}
+    </tbody></table></div>
+    <div class="ad-card"><h2>Can new homecare.co.uk reviews appear automatically?</h2>
+      <p class="ae-muted">homecare.co.uk blocks other websites from reading its pages, so reviews cannot be copied across automatically by our server. There are two ways to keep the website up to date:</p>
+      <ol class="ad-steps"><li><b>Official widget (automatic):</b> in your homecare.co.uk provider account, look for the review widget / "add reviews to your website" option. Paste the code it gives you into <b>Site settings → homecare.co.uk review widget code</b>. New reviews then show automatically under the review cards. ${g.settings?.reviewWidget ? '<b style="color:#15803d">Widget code is set.</b>' : '<b>Not set yet.</b>'}</li>
+      <li><b>Copy here (30 seconds):</b> when you get a new review email from homecare.co.uk, click <b>Add review</b>, paste the text, name and score, and Save.</li></ol></div>`
+  panel.querySelector('[data-new]').addEventListener('click', () => reviewForm())
+  panel.querySelectorAll('tr[data-id]').forEach((tr) => tr.addEventListener('click', () => reviewForm(data.find((r) => r.id === tr.dataset.id))))
+}
+function reviewForm(r) {
+  const isNew = !r
+  r = r || { author: '', relation: '', location: '', title: '', body: '', score: '', stars: 5, review_date: new Date().toISOString().slice(0, 10), source: 'homecare.co.uk', source_url: '', published: true, featured: false, sort: 0 }
+  const body = el(`<div>
+    <div class="ae-grid2">
+      <label class="ae-field"><span>Reviewer name (as published) *</span><input data-k="author" value="${escapeHtml(r.author)}" placeholder="e.g. Margaret T."></label>
+      <label class="ae-field"><span>Relationship</span><input data-k="relation" value="${escapeHtml(r.relation || '')}" placeholder="e.g. Daughter of service user"></label>
+      <label class="ae-field"><span>Location</span><input data-k="location" value="${escapeHtml(r.location || '')}" placeholder="e.g. Stafford"></label>
+      <label class="ae-field"><span>Review title</span><input data-k="title" value="${escapeHtml(r.title || '')}"></label>
+    </div>
+    <label class="ae-field"><span>Review text *</span><textarea data-k="body" rows="6">${escapeHtml(r.body)}</textarea></label>
+    <div class="ae-grid2">
+      <label class="ae-field"><span>Score out of 10</span><input data-k="score" type="number" min="0" max="10" step="0.1" value="${escapeHtml(r.score ?? '')}"></label>
+      <label class="ae-field"><span>Stars</span><select data-k="stars">${[5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${Number(r.stars) === n ? 'selected' : ''}>${'★'.repeat(n)} (${n})</option>`).join('')}</select></label>
+      <label class="ae-field"><span>Review date</span><input data-k="review_date" type="date" value="${escapeHtml(r.review_date || '')}"></label>
+      <label class="ae-field"><span>Source</span><input data-k="source" value="${escapeHtml(r.source || '')}"></label>
+      <label class="ae-field"><span>Link to the review (optional)</span><input data-k="source_url" value="${escapeHtml(r.source_url || '')}" placeholder="https://www.homecare.co.uk/..."></label>
+      <label class="ae-field"><span>Order (lower shows first)</span><input data-k="sort" type="number" value="${escapeHtml(r.sort ?? 0)}"></label>
+    </div>
+    <label class="ae-check"><input type="checkbox" data-k="published" ${r.published ? 'checked' : ''}> Show on the website</label>
+    <label class="ae-check"><input type="checkbox" data-k="featured" ${r.featured ? 'checked' : ''}> Featured (always shows first)</label>
+  </div>`)
+  const actions = [{ label: 'Cancel' }]
+  if (!isNew) actions.unshift({ label: 'Delete', danger: true, closes: false, onClick: async (close) => {
+    if (!(await confirmBox('Delete this review?', 'It will be removed from the website.', 'Delete'))) return false
+    const { error } = await sb.from('reviews').delete().eq('id', r.id)
+    if (error) { toast(error.message, 'err'); return false }
+    close(); toast('Review deleted.'); openTab('reviews')
+  } })
+  actions.push({ label: isNew ? 'Add review' : 'Save', primary: true, onClick: async () => {
+    const v = {}
+    body.querySelectorAll('[data-k]').forEach((i) => { v[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim() })
+    if (!v.author || !v.body) { toast('Reviewer name and review text are required.', 'err'); return false }
+    v.score = v.score === '' ? null : Math.max(0, Math.min(10, Number(v.score)))
+    v.stars = Number(v.stars) || 5
+    v.sort = Number(v.sort) || 0
+    v.review_date = v.review_date || null
+    v.source_url = /^https:\/\//.test(v.source_url) ? v.source_url : null
+    const { error } = isNew ? await sb.from('reviews').insert(v) : await sb.from('reviews').update(v).eq('id', r.id)
+    if (error) { toast(error.message, 'err'); return false }
+    toast(isNew ? 'Review added. It is live on the home page.' : 'Saved.'); openTab('reviews')
+  } })
+  modal({ title: isNew ? 'Add review' : 'Edit review', body, wide: true, actions })
+}
+
+/* ---------------- design ---------------- */
+async function design(panel) {
+  const g = await loadRow(sb, 'global')
+  const f = themeForm(g.theme, THEME_DEFAULTS, null)
+  panel.innerHTML = head('Design', 'Colours for the whole website: brand, text, background, navigation bar, buttons and footer. For one section only, use <b>Colours</b> on that section in the visual editor.', '<a class="ae-btn" href="/?edit" target="_blank" rel="noopener">Preview on the site</a><button class="ae-btn ae-btn-primary" data-save>Save design</button>')
+  const card = el('<div class="ad-card"></div>'); card.appendChild(f.el); panel.appendChild(card)
+  panel.querySelector('[data-save]').addEventListener('click', async () => {
+    const latest = await loadRow(sb, 'global')
+    await saveRow(sb, 'global', { ...latest, theme: f.value() })
+    toast('Design saved. It is live now.')
+  })
 }
 
 /* ---------------- menu ---------------- */

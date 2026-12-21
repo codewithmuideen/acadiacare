@@ -1,7 +1,9 @@
 /**
  * POST /api/application — job applications.
- * 1. validates  2. fetches the uploaded CV/documents from PRIVATE Supabase Storage
- * 3. builds a PDF summary of the application  4. saves the application row
+ * 1. validates every answer against api/_lib/application-schema.js
+ * 2. fetches the uploaded CV/documents from PRIVATE Supabase Storage
+ * 3. builds the "Application Form Submission" PDF
+ * 4. saves the application row (core columns + all answers in `details`)
  * 5. emails care@ with the PDF + CV + documents attached (reply-to = applicant)
  * 6. emails the applicant a confirmation with a copy of their application PDF.
  */
@@ -10,12 +12,15 @@ import { sendEmail, emailConfigured } from './_lib/resend.js'
 import { insert, update, download, move, dbConfigured } from './_lib/supabase.js'
 import { applicationPdf } from './_lib/pdf.js'
 import { layout, p, fieldsTable, textVersion, button } from './_lib/templates.js'
+import { SECTIONS, FIELDS, GDPR_TEXT } from './_lib/application-schema.js'
 
 export const config = { maxDuration: 30 }
 
 const BUCKET = 'applications'
 const MAX_FILE = 5 * 1024 * 1024
 const OK_EXT = /\.(pdf|docx?|jpe?g|png)$/i
+const DECLARATIONS = ['unspent_convictions', 'spent_convictions', 'pending_prosecutions']
+const NOT_HEALTH_PROBLEM = ['medical_exam', 'inform_medical', 'night_check']
 
 export default async function handler(req, res) {
   const body = await readJson(req, res, 5_000_000)
@@ -23,25 +28,35 @@ export default async function handler(req, res) {
   if (body.company) return json(res, 200, { ok: true }) // honeypot
   if (rateLimited(req, 5)) return json(res, 429, { ok: false, error: 'Too many submissions. Please try again later or call us.' })
 
-  const f = {
-    first_name: str(body.first_name, 60), last_name: str(body.last_name, 60),
-    email: str(body.email, 200).toLowerCase(), phone: str(body.phone, 20),
-    address: str(body.address, 200), city: str(body.city, 80), postcode: str(body.postcode, 10).toUpperCase(),
-    role: str(body.role, 80), right_to_work: str(body.right_to_work, 80), driving_licence: str(body.driving_licence, 80),
-    vehicle: str(body.vehicle, 20), dbs: str(body.dbs, 80), experience_level: str(body.experience_level, 80),
-    experience_detail: str(body.experience_detail, 4000), qualifications: str(body.qualifications, 3000),
-    start_date: str(body.start_date, 60), work_pattern: str(body.work_pattern, 60), employment_type: str(body.employment_type, 60),
-    travel: str(body.travel, 60), cover_note: str(body.cover_note, 4000),
+  // ---- read + validate every field from the schema ----
+  const f = {}
+  const missing = []
+  const noEmployment = body.no_employment === 'Yes' || body.no_employment === true
+  for (const fd of FIELDS) {
+    let v = body[fd.key]
+    if (fd.type === 'checks') {
+      const list = (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => str(x, 30)).filter((x) => fd.opts.includes(x))
+      v = list.join(', ')
+    } else v = str(v, fd.max || 500)
+    if (fd.type === 'yn' && v && v !== 'Yes' && v !== 'No') v = ''
+    if (fd.type === 'select' && v && !fd.opts.includes(v)) v = ''
+    f[fd.key] = v
+    const req = fd.req || (!noEmployment && ['emp1_company', 'emp1_title'].includes(fd.key)) || ['ref1_name', 'ref1_phone'].includes(fd.key)
+    if (req && !v) missing.push(fd.label)
   }
-  const missing = ['first_name', 'last_name', 'address', 'city', 'postcode', 'role', 'right_to_work', 'driving_licence', 'vehicle', 'experience_level', 'start_date', 'work_pattern'].filter((k) => !f[k])
-  if (!isEmail(f.email)) missing.push('email')
-  if (!isPhone(f.phone)) missing.push('phone')
-  if (!body.consent) missing.push('consent')
-  const files = Array.isArray(body.files) ? body.files.slice(0, 5) : []
-  if (!files.some((x) => x.kind === 'cv')) missing.push('cv')
-  if (missing.length) return json(res, 400, { ok: false, error: `Please check: ${missing.join(', ')}.` })
+  f.email = f.email.toLowerCase()
+  f.postcode = f.postcode.toUpperCase()
+  if (f.email && !isEmail(f.email)) missing.push('Email (not a valid address)')
+  if (f.phone && !isPhone(f.phone)) missing.push('Phone (not a valid number)')
+  if (f.emergency_phone && !isPhone(f.emergency_phone)) missing.push('Emergency contact telephone (not a valid number)')
+  if (DECLARATIONS.some((k) => f[k] === 'Yes') && !f.convictions_detail) missing.push('Details of convictions or prosecutions')
+  const healthYes = FIELDS.filter((x) => (x.section === 'health' || x.section === 'workhealth') && x.type === 'yn' && !NOT_HEALTH_PROBLEM.includes(x.key) && f[x.key] === 'Yes')
+  if (healthYes.length && !f.health_detail) missing.push('Details of health answers')
+  if (body.consent !== true && body.consent !== 'Yes') missing.push('GDPR consent')
+  if (missing.length) return json(res, 400, { ok: false, error: `Please check: ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? ' and more' : ''}.` })
 
-  // Collect attachments (from storage, or inline base64 fallback)
+  // ---- attachments (from storage, or inline base64 fallback) ----
+  const files = Array.isArray(body.files) ? body.files.slice(0, 5) : []
   const attachments = []
   const stored = []
   try {
@@ -65,23 +80,54 @@ export default async function handler(req, res) {
     return json(res, 400, { ok: false, error: 'We could not read your uploaded documents. Please try again.' })
   }
 
+  // ---- PDF ----
   const full = `${f.first_name} ${f.last_name}`
-  const received = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'long', timeStyle: 'short' })
+  const now = new Date()
+  const received = now.toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'long', timeStyle: 'short' })
+  const address = [f.address, f.address2, [f.city, f.county].filter(Boolean).join(', '), f.postcode, f.country].filter(Boolean).join('\n')
+  const rowsFor = (id) => SECTIONS.find((s) => s.id === id).fields.map(([k, label]) => [label, f[k]])
   const sections = [
-    { heading: 'Personal details', rows: [['Name', full], ['Email', f.email], ['Phone', f.phone], ['Address', `${f.address}, ${f.city}, ${f.postcode}`], ['Role applied for', f.role]] },
-    { heading: 'Right to work', rows: [['Right to work in UK', f.right_to_work], ['Driving licence', f.driving_licence], ['Own vehicle', f.vehicle], ['DBS certificate', f.dbs]] },
-    { heading: 'Experience', rows: [['Care experience', f.experience_level], ['Experience details', f.experience_detail], ['Qualifications', f.qualifications]] },
-    { heading: 'Availability', rows: [['Can start', f.start_date], ['Work pattern', f.work_pattern], ['Employment type', f.employment_type], ['Travel distance', f.travel], ['Cover note', f.cover_note]] },
-    { heading: 'Documents', rows: files.map((x, i) => [x.kind === 'cv' ? 'CV' : `Document ${i}`, str(x.name, 120)]) },
+    { heading: 'Personal details', rows: [['Title', f.title], ['Surname', f.last_name], ['Forename', f.first_name], ['Address', address], ['Email', f.email], ['Phone', f.phone], ['Role applying for', f.role]] },
+    { heading: 'Emergency contact', rows: rowsFor('emergency') },
+    { heading: 'Right to work, DBS and declarations', rows: rowsFor('declarations') },
+    { heading: 'Experience and qualifications', rows: rowsFor('experience') },
+    ...(noEmployment ? [{ heading: 'Employment history', rows: [['Employment history', 'No previous employment history']] }] : ['emp1', 'emp2', 'emp3'].map((id) => ({ heading: SECTIONS.find((s) => s.id === id).heading, rows: rowsFor(id) }))),
+    { heading: 'Reference 1', rows: rowsFor('ref1') },
+    { heading: 'Reference 2', rows: rowsFor('ref2') },
+    { heading: 'Health questionnaire', note: 'Have you ever suffered from any of the following?', rows: rowsFor('health') },
+    { heading: 'Fitness for work', rows: rowsFor('workhealth') },
+    { heading: 'Availability and preferences', rows: rowsFor('availability') },
+    { heading: 'Documents', rows: files.length ? files.map((x, i) => [x.kind === 'cv' ? 'CV' : `Document ${i}`, str(x.name, 120)]) : [['Documents', 'None uploaded']] },
+    { heading: 'GDPR consent and declaration', rows: [['GDPR consent', GDPR_TEXT], ['Consent given', 'Yes, ticked by the applicant'], ['Signed (typed name)', f.signature], ['Date', received]] },
   ]
-  const pdf = await applicationPdf({ title: `Job application: ${full}`, subtitle: `${f.role}  |  received ${received}`, sections })
-  const pdfName = `Application - ${full.replace(/[^\w\s-]/g, '')} - ${f.role.replace(/[^\w\s()-]/g, '')}.pdf`
+  const pdf = await applicationPdf({
+    title: `Job application: ${full}`,
+    subtitle: `${f.role}  |  received ${received}`,
+    meta: [['From', 'Acadiacare Website'], ['To', 'Acadia Support Services'], ['Subject', 'Application Form Submission'], ['Date', received]],
+    sections,
+  })
+  const pdfName = `Application Form Submission - ${full.replace(/[^\w\s-]/g, '')} - ${now.toISOString().slice(0, 10)}.pdf`
 
-  // Save to Supabase (files grouped under the application id)
+  // ---- save to Supabase (files grouped under the application id) ----
   let appId = null
   if (dbConfigured()) {
+    const core = {
+      first_name: f.first_name, last_name: f.last_name, email: f.email, phone: f.phone,
+      address: [f.address, f.address2].filter(Boolean).join(', '), city: f.city, postcode: f.postcode, role: f.role,
+      right_to_work: f.right_to_work, driving_licence: f.driving_licence, vehicle: f.transport === 'Own car' ? 'Yes' : 'No', dbs: f.dbs,
+      experience_level: f.experience_level, qualifications: f.qualifications,
+      start_date: f.start_date, work_pattern: f.looking_for, employment_type: f.looking_for, cover_note: f.cover_note,
+      files: stored, status: 'new',
+    }
+    const details = { ...f, no_employment: noEmployment ? 'Yes' : '', consent: 'Yes', consent_at: now.toISOString() }
     try {
-      const row = await insert('applications', { ...f, files: stored, status: 'new' })
+      let row
+      try { row = await insert('applications', { ...core, details }) } catch (err) {
+        // Database not migrated yet (no `details` column): save the core fields so nothing is lost.
+        if (!/details/.test(err.message)) throw err
+        console.warn('[application] run supabase/schema.sql to add applications.details')
+        row = await insert('applications', { ...core, experience_detail: JSON.stringify(details).slice(0, 60000) })
+      }
       appId = row?.id
       if (appId && stored.length) {
         const moved = []
@@ -94,17 +140,25 @@ export default async function handler(req, res) {
     } catch (err) { console.error('[application] db', err.message) }
   }
 
+  // ---- emails ----
   const admin = process.env.ADMIN_EMAIL || 'care@acadiacare.co.uk'
-  const rows = sections.flatMap((s) => s.rows)
+  const summary = [
+    ['Name', `${f.title} ${full}`], ['Role applied for', f.role], ['Email', f.email], ['Phone', f.phone],
+    ['Town / Postcode', `${f.city}, ${f.postcode}`], ['Right to work', f.right_to_work], ['DBS', f.dbs],
+    ['Experience', f.experience_level], ['Looking for', f.looking_for], ['Can start', f.start_date],
+    ['Declarations', DECLARATIONS.some((k) => f[k] === 'Yes') ? 'Yes answer given: see PDF' : 'All No'],
+    ['Health', healthYes.length ? `${healthYes.length} Yes answer(s): see PDF` : 'No health issues declared'],
+    ['Documents', files.length ? `${files.length} attached` : 'None uploaded'],
+  ]
   let adminSent = false
   if (emailConfigured()) {
     try {
       await sendEmail({
         to: admin,
         replyTo: f.email,
-        subject: `New job application: ${full} (${f.role})`,
-        html: layout({ title: 'New job application', preheader: `${full} applied for ${f.role}`, body: `${p(`<b>${esc(full)}</b> has applied for <b>${esc(f.role)}</b>. Their full application (PDF), CV and documents are attached. Reply to this email to contact them directly.`)}${fieldsTable(rows)}${appId ? button(`${process.env.SITE_URL || 'https://acadiacare.co.uk'}/admin#applications`, 'Open in admin dashboard') : ''}` }),
-        text: textVersion(`New job application: ${full}`, rows),
+        subject: `Application Form Submission: ${full} (${f.role})`,
+        html: layout({ title: 'New job application', preheader: `${full} applied for ${f.role}`, body: `${p(`<b>${esc(full)}</b> has applied for <b>${esc(f.role)}</b>.`)}${p('<b>The full application form is attached as a PDF</b>, together with their CV and any documents. Reply to this email to contact the applicant directly.')}${fieldsTable(summary)}${appId ? button(`${process.env.SITE_URL || 'https://acadiacare.co.uk'}/admin#applications`, 'Open in admin dashboard') : ''}` }),
+        text: textVersion(`New job application: ${full}. The full application form is attached as a PDF.`, summary),
         attachments: [{ filename: pdfName, content: pdf.toString('base64') }, ...attachments],
       })
       adminSent = true

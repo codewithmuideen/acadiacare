@@ -124,7 +124,8 @@ const SETTING_FIELDS = [
   ['email', 'Public email address', 'care@acadiacare.co.uk'],
   ['address', 'Address', ''],
   ['reviewScore', 'homecare.co.uk review score', '8.5'],
-  ['reviews', 'homecare.co.uk profile URL', 'https://'],
+  ['reviews', 'homecare.co.uk profile URL (Read our reviews)', 'https://'],
+  ['reviewWrite', 'homecare.co.uk "Leave a review" URL', 'https://'],
   ['facebook', 'Facebook URL', 'https://'],
   ['instagram', 'Instagram URL', 'https://'],
   ['linkedin', 'LinkedIn URL (leave empty to hide)', 'https://'],
@@ -133,7 +134,10 @@ export function settingsForm(current) {
   const s = { ...DEFAULT_SETTINGS, ...(current || {}) }
   const wrap = el(`<div class="ae-settings"><p class="ae-muted">These details appear everywhere on the site (header, footer, contact page, WhatsApp buttons).</p><div class="ae-grid2">
     ${SETTING_FIELDS.map(([k, label, ph]) => `<label class="ae-field"><span>${label}</span><input data-s="${k}" value="${escapeHtml(s[k] || '')}" placeholder="${escapeHtml(ph)}"></label>`).join('')}
-  </div></div>`)
+  </div>
+  <label class="ae-field"><span>homecare.co.uk review widget code (optional)</span><textarea data-s="reviewWidget" rows="3" placeholder="Paste the widget embed code from your homecare.co.uk provider account">${escapeHtml(s.reviewWidget || '')}</textarea></label>
+  <p class="ae-muted" style="font-size:12px">If homecare.co.uk gives you a review widget, paste its code here and new reviews will appear on the home page automatically. Only code served from homecare.co.uk is used; anything else is ignored.</p>
+  </div>`)
   return {
     el: wrap,
     value() {
@@ -228,4 +232,63 @@ export async function loadRow(sb, key) {
 export async function saveRow(sb, key, data) {
   const { error } = await sb.from('site_content').upsert({ key, data, updated_at: new Date().toISOString() })
   if (error) throw error
+}
+
+/* ---------------- design (site-wide colours) ---------------- */
+const THEME_FIELDS = [
+  ['Brand', [['primary', 'Primary colour', 'Links, icons, highlights'], ['secondary', 'Secondary colour', 'Accents on dark backgrounds']]],
+  ['Text and page', [['heading', 'Headings colour'], ['text', 'Paragraph text colour'], ['bg', 'Page background'], ['surface', 'Alternate section background']]],
+  ['Navigation bar', [['navBg', 'Navbar background'], ['navText', 'Navbar link colour']]],
+  ['Buttons', [['btnBg', 'Button colour'], ['btnText', 'Button text colour']]],
+  ['Footer', [['footerBg', 'Footer background'], ['footerText', 'Footer text colour']]],
+]
+const colorRow = (k, label, value, hint = '') => `<label class="ae-color"><input type="color" data-t="${k}" value="${escapeHtml(value)}"><span><b>${escapeHtml(label)}</b>${hint ? `<em>${escapeHtml(hint)}</em>` : ''}</span><code data-hex="${k}">${escapeHtml(value)}</code></label>`
+
+/** Theme editor. `defaults` = THEME_DEFAULTS from cms.js, `onPreview(theme)` called live while picking. */
+export function themeForm(current, defaults, onPreview) {
+  const t = { ...defaults, ...(current || {}) }
+  const wrap = el(`<div class="ae-theme"><p class="ae-muted">Pick colours for the whole website. You see the change live; nothing is published until you Save.</p>
+    ${THEME_FIELDS.map(([group, list]) => `<h4 class="ae-sub">${group}</h4><div class="ae-grid2">${list.map(([k, l, h]) => colorRow(k, l, t[k], h)).join('')}</div>`).join('')}
+    <div class="ae-row-actions"><button type="button" class="ae-btn" data-reset>Reset all to the original colours</button></div></div>`)
+  const read = () => { const o = {}; wrap.querySelectorAll('[data-t]').forEach((i) => { o[i.dataset.t] = i.value }); return o }
+  wrap.addEventListener('input', (e) => {
+    const k = e.target.dataset.t
+    if (!k) return
+    wrap.querySelector(`[data-hex="${k}"]`).textContent = e.target.value
+    onPreview?.(read())
+  })
+  wrap.querySelector('[data-reset]').onclick = () => {
+    wrap.querySelectorAll('[data-t]').forEach((i) => { i.value = defaults[i.dataset.t]; wrap.querySelector(`[data-hex="${i.dataset.t}"]`).textContent = i.value })
+    onPreview?.(read())
+  }
+  return {
+    el: wrap,
+    value() {
+      // Only store colours that differ from the defaults.
+      const o = {}
+      for (const [k, v] of Object.entries(read())) if (v.toLowerCase() !== String(defaults[k]).toLowerCase()) o[k] = v
+      return o
+    },
+  }
+}
+
+/** Colours for one section: background, text, accent (buttons/links/icons). */
+export function sectionStyleForm(current, onPreview) {
+  const c = current || {}
+  const row = (k, label, hint, fallback) => `<label class="ae-color"><input type="checkbox" data-on="${k}" ${c[k] ? 'checked' : ''} title="Use a custom colour"><input type="color" data-c="${k}" value="${escapeHtml(c[k] || fallback)}"><span><b>${label}</b><em>${hint}</em></span></label>`
+  const wrap = el(`<div class="ae-theme"><p class="ae-muted">Tick a box to use a custom colour for this section only. Untick to go back to the site colours.</p>
+    ${row('bg', 'Background colour', 'Behind the whole section', '#ffffff')}
+    ${row('color', 'Text colour', 'Headings and paragraphs', '#1a1020')}
+    ${row('accent', 'Accent and button colour', 'Buttons, links, icons, small titles', '#df3fb6')}</div>`)
+  const read = () => {
+    const o = {}
+    wrap.querySelectorAll('[data-c]').forEach((i) => { if (wrap.querySelector(`[data-on="${i.dataset.c}"]`).checked) o[i.dataset.c] = i.value })
+    return Object.keys(o).length ? o : null
+  }
+  wrap.addEventListener('input', (e) => {
+    if (e.target.dataset.c) wrap.querySelector(`[data-on="${e.target.dataset.c}"]`).checked = true
+    onPreview?.(read())
+  })
+  wrap.addEventListener('change', () => onPreview?.(read()))
+  return { el: wrap, value: read }
 }

@@ -2,7 +2,7 @@
  * Small allow-list HTML sanitiser for CMS content. Content can only be written by
  * admins (enforced by Supabase RLS), but we still sanitise on save and on render.
  */
-const INLINE = { B: [], STRONG: [], I: [], EM: [], U: [], BR: [], SPAN: [], A: ['href', 'target', 'rel'] }
+const INLINE = { B: [], STRONG: [], I: [], EM: [], U: [], S: [], BR: [], SPAN: ['style'], A: ['href', 'target', 'rel'] }
 const BLOCK = {
   ...INLINE,
   P: [], H2: [], H3: [], H4: [], UL: [], OL: [], LI: [], BLOCKQUOTE: [], HR: [],
@@ -15,6 +15,21 @@ const SAFE_IFRAME = /^https:\/\/(www\.youtube(-nocookie)?\.com|player\.vimeo\.co
 export function safeUrl(u = '') {
   const v = String(u).trim()
   return SAFE_URL.test(v) ? v : ''
+}
+
+/** Inline text styles allowed from the editor: colour and a fixed set of sizes. Everything else is dropped. */
+const SIZES = new Set(['0.85em', '1.15em', '1.35em', '1.6em', '2em'])
+function cleanStyle(style = '') {
+  const out = []
+  for (const decl of String(style).split(';')) {
+    const [prop, ...rest] = decl.split(':')
+    const p = (prop || '').trim().toLowerCase()
+    const v = rest.join(':').trim().toLowerCase()
+    if (p === 'color' && (/^#[0-9a-f]{3,8}$/.test(v) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/.test(v))) out.push(`color: ${v}`)
+    else if (p === 'font-size' && SIZES.has(v)) out.push(`font-size: ${v}`)
+    else if (p === 'font-weight' && /^(400|600|700|bold|normal)$/.test(v)) out.push(`font-weight: ${v}`)
+  }
+  return out.join('; ')
 }
 
 function clean(node, allow) {
@@ -30,6 +45,10 @@ function clean(node, allow) {
     }
     for (const attr of [...child.attributes]) {
       if (!allow[tag].includes(attr.name)) child.removeAttribute(attr.name)
+    }
+    if (child.hasAttribute('style')) {
+      const st = cleanStyle(child.getAttribute('style'))
+      if (st) child.setAttribute('style', st); else child.removeAttribute('style')
     }
     for (const a of ['href', 'src', 'poster']) {
       if (child.hasAttribute(a)) {

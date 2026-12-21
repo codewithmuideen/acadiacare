@@ -50,6 +50,21 @@ Project → Settings → Environment Variables (Production + Preview):
 
 Redeploy after adding them (the `VITE_` values are baked in at build time).
 
+## Hosting on cPanel
+
+cPanel serves the pages; the form/email API (`/api`) keeps running on Vercel.
+
+1. `npm run build:cpanel` → builds `dist-cpanel/` (with [cpanel/.htaccess](cpanel/.htaccess) for clean URLs, redirects and `/p/` pages) and zips it as `acadiacare-cpanel.zip`. Forms post to `https://acadiacare-e8dh.vercel.app/api/*` (override with `VITE_API_BASE`).
+2. cPanel → File Manager → `public_html` → Upload the zip → Extract. Make sure hidden files are shown so `.htaccess` is there.
+3. The Vercel deployment must include the CORS support in `api/_lib/http.js`. Optional: set `ALLOWED_ORIGIN=https://acadiacare.co.uk,https://www.acadiacare.co.uk` on Vercel to accept forms only from the live site.
+
+## December 2026 update (run once)
+
+1. Supabase → SQL Editor → paste `supabase/migration-2026-12-reviews-application.sql` → **Run** (adds `applications.details` and the `reviews` table).
+2. **Application form**: fields live in `api/_lib/application-schema.js`. After changing it run `node scripts/gen-application-form.mjs` to regenerate the form in `careers/index.html` (the server validates against the same file). The office email carries the full form as a PDF ("Application Form Submission") plus CV/documents.
+3. **Reviews**: Dashboard → Reviews (add/edit/hide). homecare.co.uk blocks automated reading, so new reviews either get added there, or appear automatically via homecare.co.uk's official widget pasted into Site settings.
+4. **Design**: Dashboard → Design (or **Design** in the editor bar) for brand, text, background, navbar, button and footer colours; **Colours** on any section for that section only; text colour/size/underline in the text toolbar.
+
 ## How the CMS works
 
 - Each section has `data-s="<scope>"`. Editable text, images and videos inside it are keyed automatically (`home-hero:t1`, `home-about:i0`…). Saved overrides store a hash of the original content, so if a developer later edits the HTML, an old override can never land on the wrong element.

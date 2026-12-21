@@ -4,11 +4,12 @@
  */
 import '../css/editor.css'
 import { getClient, isAdmin } from './supabase.js'
-import { indexPage, state, hash, normalise, isGlobalScope, pageRowKey, pageName, applySettings, renderNav, updateCache } from './cms.js'
+import { indexPage, state, hash, normalise, isGlobalScope, pageRowKey, pageName, applySettings, renderNav, updateCache, applyTheme, applySectionStyle, THEME_DEFAULTS, isColor } from './cms.js'
 import { sanitize, safeUrl, escapeHtml } from './sanitize.js'
-import { el, toast, modal, navEditor, settingsForm, pickMedia, loadRow, saveRow, I } from './admin-ui.js'
+import { el, toast, modal, navEditor, settingsForm, themeForm, sectionStyleForm, pickMedia, loadRow, saveRow, I } from './admin-ui.js'
 
 let sb, reg, editing = false, dirty = false
+const sectionStyles = {} // styleKey → { bg, color, accent }
 const html = document.documentElement
 const BLOCK_TAGS = new Set(['P', 'BLOCKQUOTE', 'TD', 'LI'])
 
@@ -17,6 +18,7 @@ const ICONS = {
   save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7H7v7M7 3v4h7"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>',
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9.9 4.2A9 9 0 0 1 12 4c6.5 0 10 8 10 8a13 13 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20"/></svg>',
@@ -28,6 +30,8 @@ export async function startEditor() {
   sb = await getClient()
   if (!(await isAdmin(sb))) return
   reg = indexPage()
+  const all = { ...(state.global.blocks || {}), ...(state.page.blocks || {}) }
+  reg.sections.forEach((s) => { if (all[s.styleKey]) sectionStyles[s.styleKey] = all[s.styleKey] })
   buildBar()
   if (sessionStorage.getItem('acadia-edit') === '1' || new URLSearchParams(location.search).has('edit')) setEditing(true)
   window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = '' } })
@@ -40,6 +44,7 @@ function buildBar() {
     <span class="ae-brand">Acadia <b>Editor</b></span>
     <button class="ae-tb" data-a="edit">${ICONS.pen}<span>Edit page</span></button>
     <button class="ae-tb" data-a="menu">${ICONS.menu}<span>Menu</span></button>
+    <button class="ae-tb" data-a="design">${ICONS.palette}<span>Design</span></button>
     <button class="ae-tb" data-a="settings">${ICONS.gear}<span>Settings</span></button>
     <span class="ae-status" aria-live="polite"></span>
     <button class="ae-tb ae-save" data-a="save" disabled>${ICONS.save}<span>Save</span></button>
@@ -52,6 +57,7 @@ function buildBar() {
     if (a === 'edit') setEditing(!editing)
     if (a === 'menu') openMenu()
     if (a === 'settings') openSettings()
+    if (a === 'design') openDesign()
     if (a === 'save') save()
     if (a === 'discard') { dirty = false; sessionStorage.setItem('acadia-edit', editing ? '1' : '0'); location.reload() }
     if (a === 'logout') sb.auth.signOut().then(() => { sessionStorage.removeItem('acadia-edit'); location.reload() })
@@ -109,6 +115,9 @@ function ensureFormatBar() {
   fbar = el(`<div class="ae-ui ae-fbar">
     <button data-c="bold" title="Bold"><b>B</b></button>
     <button data-c="italic" title="Italic"><i>I</i></button>
+    <button data-c="underline" title="Underline"><u>U</u></button>
+    <label class="ae-fcolor" title="Text colour"><span>A</span><input type="color" data-color value="#df3fb6"></label>
+    <select data-size title="Text size"><option value="">Size</option><option value="0.85em">Small</option><option value="1.15em">Large</option><option value="1.35em">Larger</option><option value="1.6em">Huge</option><option value="2em">Giant</option></select>
     <button data-c="createLink" title="Link selected text">${ICONS.link}</button>
     <button data-c="removeFormat" title="Clear formatting">T<sub>x</sub></button>
     <div class="ae-linkf" hidden>
@@ -118,7 +127,11 @@ function ensureFormatBar() {
     <span class="ae-fhint" hidden></span>
     <datalist id="ae-fb-pages"><option value="/"><option value="/about"><option value="/services"><option value="/careers"><option value="/careers#apply"><option value="/contact"></datalist>
   </div>`)
-  fbar.addEventListener('mousedown', (e) => { if (!e.target.closest('input,label')) e.preventDefault() })
+  fbar.addEventListener('mousedown', (e) => { if (!e.target.closest('input,label,select')) { e.preventDefault(); saveRange() } })
+  fbar.querySelector('[data-color]').addEventListener('pointerdown', saveRange)
+  fbar.querySelector('[data-color]').addEventListener('change', (e) => { wrapSelection({ color: e.target.value }) })
+  fbar.querySelector('[data-size]').addEventListener('pointerdown', saveRange)
+  fbar.querySelector('[data-size]').addEventListener('change', (e) => { if (e.target.value) wrapSelection({ 'font-size': e.target.value }); e.target.value = '' })
   fbar.addEventListener('click', (e) => {
     const c = e.target.closest('[data-c]')?.dataset.c
     if (!c) return
@@ -136,6 +149,27 @@ function ensureFormatBar() {
   })
   document.body.appendChild(fbar)
   return fbar
+}
+/* Text colour / size: wrap the selected text in a <span style>. The sanitiser keeps only colour and fixed sizes. */
+let savedRange = null
+function saveRange() {
+  const sel = window.getSelection()
+  if (sel.rangeCount && activeItem?.el.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange()
+}
+function wrapSelection(style) {
+  if (!activeItem || !savedRange || savedRange.collapsed) { toast('Select some text first, then pick a colour or size.', 'err'); return }
+  const range = savedRange
+  activeItem.el.focus({ preventScroll: true })
+  const sel = window.getSelection()
+  sel.removeAllRanges(); sel.addRange(range)
+  const frag = range.cloneContents()
+  const tmp = document.createElement('div'); tmp.appendChild(frag)
+  // Re-colouring an already coloured span: replace rather than nest.
+  tmp.querySelectorAll('span[style]').forEach((sp) => { Object.keys(style).forEach((k) => sp.style.removeProperty(k)); if (!sp.getAttribute('style')) sp.replaceWith(...sp.childNodes) })
+  const css = Object.entries(style).map(([k, v]) => `${k}: ${v}`).join('; ')
+  document.execCommand('insertHTML', false, `<span style="${css}">${sanitize(tmp.innerHTML)}</span>`)
+  savedRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null
+  setDirty()
 }
 function showFormatBar(item) {
   activeItem = item
@@ -206,6 +240,10 @@ function renderHandles() {
     const b = el(`<button class="ae-ui ae-handle ae-sec ${hidden ? 'is-hidden' : ''}" title="Show or hide this whole section">${hidden ? ICONS.eyeOff : ICONS.eye}<span>${hidden ? 'Hidden section (click to show)' : 'Hide section'}</span></button>`)
     b.onclick = () => { s.el.toggleAttribute('data-cms-hidden'); setDirty(); renderHandles() }
     place(b, s.el, 'tl')
+    const c = el(`<button class="ae-ui ae-handle ae-sec ae-sec-style" title="Change this section's colours">${ICONS.palette}<span>Colours</span></button>`)
+    c.onclick = () => openSectionStyle(s)
+    place(c, s.el, 'tl')
+    c.style.top = `${parseFloat(c.style.top) + 40}px`
   })
 }
 
@@ -219,6 +257,26 @@ async function openMenu() {
   modal({ title: 'Edit menu', body: ed.el, wide: true, actions: [
     { label: 'Cancel' },
     { label: 'Apply', primary: true, onClick: () => { Object.assign(state.global, ed.value()); renderNav(); setDirty(); toast('Menu updated. Click Save to publish.') } },
+  ] })
+}
+function openDesign() {
+  const before = state.global.theme
+  const f = themeForm(state.global.theme, THEME_DEFAULTS, (t) => applyTheme(t))
+  modal({ title: 'Design: site colours', body: f.el, wide: true, actions: [
+    { label: 'Cancel', onClick: () => applyTheme(before) },
+    { label: 'Apply', primary: true, onClick: () => { state.global.theme = f.value(); applyTheme(); setDirty(); toast('Colours updated. Click Save to publish.') } },
+  ] })
+}
+function openSectionStyle(s) {
+  const before = sectionStyles[s.styleKey] || null
+  const f = sectionStyleForm(before, (st) => applySectionStyle(s, st))
+  modal({ title: 'Section colours', body: f.el, actions: [
+    { label: 'Cancel', onClick: () => applySectionStyle(s, before) },
+    { label: 'Apply', primary: true, onClick: () => {
+      const v = f.value()
+      if (v) sectionStyles[s.styleKey] = v; else delete sectionStyles[s.styleKey]
+      applySectionStyle(s, v); setDirty(); renderHandles(); toast('Section colours updated. Click Save to publish.')
+    } },
   ] })
 }
 function openSettings() {
@@ -293,7 +351,14 @@ function collectBlocks() {
     if (src === it.orig && poster === it.origPoster) return
     put(it.scope, it.key, { o: hash(it.orig), src, poster })
   })
-  reg.sections.forEach((s) => { if (s.el.hasAttribute('data-cms-hidden')) put(s.scope, s.key, { hidden: true }) })
+  reg.sections.forEach((s) => {
+    if (s.el.hasAttribute('data-cms-hidden')) put(s.scope, s.key, { hidden: true })
+    const st = sectionStyles[s.styleKey]
+    if (st) {
+      const clean = Object.fromEntries(Object.entries(st).filter(([k, v]) => ['bg', 'color', 'accent'].includes(k) && isColor(v)))
+      if (Object.keys(clean).length) put(s.scope, s.styleKey, clean)
+    }
+  })
   return out
 }
 
@@ -304,7 +369,7 @@ async function save() {
   try {
     const blocks = collectBlocks()
     const latestGlobal = await loadRow(sb, 'global')
-    const globalData = { ...latestGlobal, settings: state.global.settings ?? latestGlobal.settings, nav: state.global.nav ?? latestGlobal.nav, cta: state.global.cta ?? latestGlobal.cta, blocks: blocks.global }
+    const globalData = { ...latestGlobal, settings: state.global.settings ?? latestGlobal.settings, nav: state.global.nav ?? latestGlobal.nav, cta: state.global.cta ?? latestGlobal.cta, theme: state.global.theme ?? latestGlobal.theme, blocks: blocks.global }
     Object.keys(globalData).forEach((k) => globalData[k] === undefined && delete globalData[k])
     await saveRow(sb, 'global', globalData)
     state.global = globalData

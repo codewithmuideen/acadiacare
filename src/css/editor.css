@@ -87,3 +87,24 @@
   .ae-tb span{display:none}
   .ae-brand{display:none}
 }
+
+/* ===== Design: colour pickers (theme + section colours) ===== */
+.ae-theme .ae-grid2{gap:10px 16px}
+.ae-color{display:flex!important;align-items:center;gap:12px;padding:10px 12px;border:1.5px solid #f0ddf0;border-radius:10px;margin:0 0 10px!important;cursor:pointer;background:#fff;font-weight:400!important}
+.ae-color:hover{border-color:#df3fb6}
+.ae-color input[type=color]{-webkit-appearance:none;appearance:none;width:40px!important;height:40px;min-width:40px;padding:0!important;border:1px solid #e8cce8!important;border-radius:9px!important;background:none;cursor:pointer;box-shadow:none!important}
+.ae-color input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
+.ae-color input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+.ae-color input[type=color]::-moz-color-swatch{border:0;border-radius:6px}
+.ae-color input[type=checkbox]{width:18px!important;height:18px;min-width:18px;padding:0!important;appearance:auto!important;accent-color:#df3fb6;box-shadow:none!important}
+.ae-color>span{display:flex;flex-direction:column;flex:1;min-width:0;font:13px/1.35 'Plus Jakarta Sans',sans-serif;color:#1a1020}
+.ae-color>span em{font-style:normal;font-size:11.5px;color:#8a6f90}
+.ae-color code{font:12px ui-monospace,Menlo,monospace;color:#5a4060;background:#faf3f9;border-radius:6px;padding:3px 7px}
+.ae-sec-style{background:#fff;color:#b8279a;border-color:#df3fb6}
+/* formatting bar: colour + size */
+.ae-fbar .ae-fcolor{position:relative;display:inline-flex!important;align-items:center;justify-content:center;width:32px;height:32px;margin:0!important;border-radius:7px;cursor:pointer;color:#fff;font:700 14px/1 'Plus Jakarta Sans',sans-serif}
+.ae-fbar .ae-fcolor:hover{background:rgba(255,255,255,.12)}
+.ae-fbar .ae-fcolor span{border-bottom:3px solid #f06fce;padding-bottom:1px}
+.ae-fbar .ae-fcolor input{position:absolute;inset:0;opacity:0;width:100%!important;height:100%;padding:0!important;cursor:pointer}
+.ae-fbar select{width:auto!important;height:32px;padding:0 24px 0 8px!important;border:0!important;border-radius:7px!important;background-color:rgba(255,255,255,.1)!important;color:#fff!important;font:600 12px 'Plus Jakarta Sans',sans-serif!important;cursor:pointer;box-shadow:none!important;background-position:right 7px center!important}
+.ae-fbar select option{color:#1a1020}

@@ -82,3 +82,8 @@ body.ad{margin:0;font-family:'Plus Jakarta Sans',system-ui,sans-serif;background
   .ad-stats{grid-template-columns:1fr}
   .ad-dl{grid-template-columns:1fr}
 }
+
+/* Application details: full questions, Yes answers to health/declarations highlighted */
+.ad-dl-q dt{text-transform:none;letter-spacing:0;font-size:12.5px;line-height:1.4;color:#5a4060}
+.ad-dl-q dd.ad-flag{color:#b42318;font-weight:700}
+.ad-record .ae-sub{margin-top:18px;padding-top:12px;border-top:1px solid #f0ddf0}
